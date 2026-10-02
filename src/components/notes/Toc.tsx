@@ -160,6 +160,13 @@ const Toc = ({ selector = '.notes-article', variant = 'sidebar', onNavigate }: P
 
   const tree = useMemo(() => buildTocTree(headings), [headings]);
 
+  // When the headings already carry their own numbers (e.g. "## 5. Reward
+  // Model"), suppress the TOC's CSS auto-numbering so they don't show twice.
+  const hasManualNumbers = useMemo(
+    () => tree.some((node) => /^\d+[.)]\s/.test(node.heading.text)),
+    [tree]
+  );
+
   useEffect(() => {
     const root = document.querySelector<HTMLElement>(selector);
     if (!root) return;
@@ -341,7 +348,13 @@ const Toc = ({ selector = '.notes-article', variant = 'sidebar', onNavigate }: P
 
   return (
     <nav
-      className={variant === 'sheet' ? 'notes-toc notes-toc--sheet' : 'notes-toc'}
+      className={[
+        'notes-toc',
+        variant === 'sheet' ? 'notes-toc--sheet' : '',
+        hasManualNumbers ? 'notes-toc--manual-numbers' : '',
+      ]
+        .filter(Boolean)
+        .join(' ')}
       aria-label='On this page'
     >
       <p className='notes-toc-heading'>On this page</p>

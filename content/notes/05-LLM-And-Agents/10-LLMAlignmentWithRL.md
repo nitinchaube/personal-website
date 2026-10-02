@@ -234,6 +234,26 @@ What the trainer handles for you:
 
 Once SFT gives a competent baseline, we need a signal for *which* of several answers people prefer. Humans cannot label an absolute score reliably, but they *can* compare two answers. A **reward model** turns those comparisons into a scalar score $r_\phi(x, y)$ that the RL stage will maximize.
 
+This reward model is the middle step of the **classic RLHF recipe**, the three-stage pipeline that Sections 5 to 7 describe end to end. It helps to keep the whole map in view before the details:
+
+```
+      STEP 1: SFT                STEP 2: REWARD MODEL            STEP 3: RL (PPO)
+ ┌───────────────────┐      ┌─────────────────────────┐    ┌─────────────────────────┐
+ │ base LLM + demos  │      │ SFT model writes 2+      │    │ policy samples answers,  │
+ │        │          │      │ answers per prompt       │    │ RM scores them,          │
+ │        ▼          │      │        │                 │    │ KL leashes to reference, │
+ │ SFT model         │ ───► │        ▼                 │──► │ PPO nudges the policy    │
+ │ (good format,     │      │ humans pick the better   │    │        │                 │
+ │  no judgment yet) │      │        │                 │    │        ▼                 │
+ │                   │      │        ▼                 │    │ aligned policy           │
+ │                   │      │ train RM to reproduce    │    │ (helpful + safe)         │
+ │                   │      │ those preferences        │    │                          │
+ └───────────────────┘      └─────────────────────────┘    └─────────────────────────┘
+    imitate good answers       learn human judgment            optimize against it
+```
+
+The reward model (Step 2) is covered in this section; the PPO loop that consumes it (Step 3) is Section 7. Everything in Section 9 onward is a way to shorten or replace this pipeline.
+
 ### 5.1 Pairwise preference data layouts
 
 The atomic unit is a triple: one prompt, a preferred (chosen) response, and a dispreferred (rejected) response.
@@ -288,6 +308,17 @@ $$
 | the minus sign                    | we minimize loss, which means maximizing the log-probability that the winner beats the loser |
 
 For every labeled pair, compute how much more the model likes the winner than the loser, pass that gap through a sigmoid to turn it into "probability the winner is better," and train so that probability is close to 1. The loss only cares about the **difference** in scores, not their absolute values, so it pushes the winner's score above the loser's until the margin is large enough that $\sigma$ saturates. This is why reward-model scores have an arbitrary offset and only relative comparisons are meaningful.
+
+Picture the two scores on a single reward axis. Training slides them apart until the winner sits clearly to the right of the loser:
+
+```
+   reward score r_φ   low ──────────────────────────────────────► high
+
+   before training:        r(rejected) ●     ● r(chosen)      small, unsure gap
+                                        └──►     ◄──┘          loss pushes apart
+   after training:    r(rejected) ●                   ● r(chosen)
+                                         └──── margin ────┘     σ(margin) → 1
+```
 
 A common variant adds an explicit **margin** $m$ (larger when the human said "much better" than "slightly better"):
 
@@ -401,6 +432,20 @@ $$
 - If $\hat{A}_t < 0$, the token did **worse** than expected, so make it less likely.
 - Subtracting the critic's baseline $V_\psi$ is what keeps the gradient low-variance; without it, every token in a good response would be reinforced equally, even the mediocre ones.
 
+The advantage is just the signed gap between what actually happened and what the critic expected:
+
+```
+   better than expected  →  Â_t > 0  →  make this token MORE likely
+   ──────────────●─────────────────────  actual return R_t   (good token)
+                 ▲
+                 │ Â_t = R_t − V_ψ   (the gap)
+   ══════════════╪══════════════════════  baseline V_ψ(s_t)  (what we expected)
+                 │ Â_t = R_t − V_ψ   (the gap)
+                 ▼
+   ──────────────●─────────────────────  actual return R_t   (bad token)
+   worse than expected   →  Â_t < 0  →  make this token LESS likely
+```
+
 In practice PPO uses **GAE (Generalized Advantage Estimation)**, a smoothed average of these differences over future tokens that trades a little bias for much lower variance. The takeaway: **advantage = "surprisingly good or bad," and that surprise is what the update chases.**
 
 ### 7.4 The clipped surrogate objective
@@ -418,6 +463,25 @@ $$
 | $\rho_t \hat{A}_t$                            | the raw REINFORCE-style push: increase probability of good tokens, decrease bad ones                                                    |
 | $\text{clip}(\rho_t, 1-\epsilon, 1+\epsilon)$ | the same ratio but forced to stay inside $[0.8, 1.2]$ when $\epsilon = 0.2$                                                             |
 | $\min(\cdot, \cdot)$                          | take the **more pessimistic** of the two, so the model never gets rewarded for moving the probability too far in one step               |
+
+The clip flattens the objective once the ratio leaves the trusted band, so there is no reward for moving a token's probability too far in one step. The two cases are mirror images:
+
+```
+   GOOD token (Â > 0): reward rises with ρ, then CAPS at ρ = 1+ε
+     objective
+        │        ______________  flat (no gain past 1+ε)
+        │       /
+        │      /
+        └─────┴──────┴─────────► ρ = π_new / π_old
+             1     1+ε
+
+   BAD token (Â < 0): penalty deepens as ρ falls, then CAPS at ρ = 1−ε
+     objective
+        └─────┬──────┬─────────► ρ
+            1−ε     1
+        │          \
+        │           \______________  flat (no extra pull past 1−ε)
+```
 
 Clipping is the "proximal" (meaning "stay nearby") part. If an update would change a token's probability by more than $\pm 20\%$, the objective flattens out and the gradient for that term vanishes, so a single batch cannot swing the policy wildly. The $\min$ makes this one-sided in the safe direction: gains from over-shooting are capped, but the penalty for a bad token is never softened. This is the trick that made policy-gradient RL stable enough to use on billion-parameter models.
 
@@ -459,7 +523,24 @@ $$
 \text{Memory} \approx \underbrace{2P}_{\text{bf16 weights}} + \underbrace{2P}_{\text{gradients}} + \underbrace{12P}_{\text{Adam: fp32 copy + 2 moments}} + \text{activations}
 $$
 
-That is roughly **16 bytes per trainable parameter** before activations. The frozen reference and reward models only need their 2 bytes of weights each (no gradients, no optimizer state).
+That is roughly **16 bytes per trainable parameter** before activations. Laid out as a bar, the optimizer state dominates:
+
+```
+  TRAINABLE model (policy, critic):  16 bytes / parameter
+  ┌────┬────┬────────────────────────────────────┐
+  │ 2  │ 2  │ 12  (Adam: fp32 master copy + 2     │
+  │ bf │ bf │     moments, m and v)               │
+  │ wt │ grad│                                    │
+  └────┴────┴────────────────────────────────────┘
+
+  FROZEN model (reference, reward):  2 bytes / parameter
+  ┌────┐
+  │ 2  │   no gradients, no optimizer state
+  │ wt │
+  └────┘
+```
+
+The frozen reference and reward models only need their 2 bytes of weights each, so a trainable model costs about **8x** a frozen one. That gap is why every lever below aims to shrink the trainable footprint or cut the number of trainable models.
 
 ### 8.2 The main levers
 
@@ -481,7 +562,19 @@ That is roughly **16 bytes per trainable parameter** before activations. The fro
 
 # 9. The Preference-Optimization Family
 
-PPO works but is heavy and finicky. A family of methods trades some of its power for simplicity by removing pieces of the pipeline. Start with DPO, the one that changed the field.
+PPO works but is heavy and finicky. A family of methods trades some of its power for simplicity by removing pieces of the pipeline. The quickest way to see the whole family is to start from PPO's four models and watch each method cross some out:
+
+```
+                         policy   reference   reward model   critic      data / mode
+  PPO   (baseline)    →   keep      keep          keep         keep       prompts, online
+  DPO                 →   keep      keep        ──drop──     ──drop──     pairs,   offline
+  ORPO                →   keep    ──drop──      ──drop──     ──drop──     pairs,   offline
+  KTO                 →   keep      keep        ──drop──     ──drop──     single labels
+  RLOO                →   keep      keep       keep/verifier ──drop──     prompts, online
+  GRPO                →   keep      keep       keep/verifier ──drop──     prompts, online
+```
+
+Fewer boxes means less memory and fewer moving parts, at the cost of less online exploration. Start with DPO, the one that changed the field.
 
 ## 9.1 Direct Preference Optimization (DPO)
 

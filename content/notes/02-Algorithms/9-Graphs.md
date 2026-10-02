@@ -1284,8 +1284,129 @@ class Solution:
 
 **Same Kahn template, three outputs**
 
-| Problem | Question                         | Return                          |
-| ------- | -------------------------------- | ------------------------------- |
-| 11      | directed cycle via topo?         | `True` if `len < N`             |
-| 12      | can finish all courses?          | `True` if `len == n`            |
-| 13      | what order to take courses?      | the order, or `[]` if cycle     |
+| Problem | Question                    | Return                      |
+| ------- | --------------------------- | --------------------------- |
+| 11      | directed cycle via topo?    | `True` if `len < N`         |
+| 12      | can finish all courses?     | `True` if `len == n`        |
+| 13      | what order to take courses? | the order, or `[]` if cycle |
+
+---
+
+### Problem 14: Find Eventual Safe States ([LC 802](https://leetcode.com/problems/find-eventual-safe-states/))
+
+Directed graph as adj list `graph[i]` = outgoing neighbors of `i`. A node is **safe** if every path starting from it eventually reaches a terminal node (outdegree 0) — i.e. it never enters a cycle. Return all safe nodes in ascending order.
+
+```
+graph = [[1,2],[2,3],[5],[0],[5],[],[]]
+
+  0 → 1 → 2 → 5 (terminal)
+  │   ↓   ↑
+  └──→3   └── 4 → 5
+      ↓
+      0 … cycle 0-1-3-0
+
+  terminals / lead-only-to-safe: 2, 4, 5, 6
+  unsafe (on / reach a cycle):   0, 1, 3
+  answer = [2, 4, 5, 6]
+```
+
+**Core idea:** unsafe ↔ can reach a cycle. Safe ↔ all paths die at terminals.
+
+Two approaches: reverse the edges + Kahn's, or 3-color DFS.
+
+---
+
+#### Approach A: Kahn's on the **reversed** graph
+
+Terminals have outdegree 0 in the original = indegree 0 after reverse. Spread "safe" inward: a node becomes safe once all its **original** outgoing neighbors are safe.
+
+```
+original: u → v   (u depends on v being safe)
+reverse:  v → u   (when v is confirmed safe, unlock u)
+
+  seed queue with original outdegree-0 nodes
+  pop safe node → decrement indegree of nodes that pointed to it
+  newly 0 → also safe
+```
+
+```
+indegree[i] = original outdegree of i  (how many deps must clear)
+adj_rev[v]  = nodes that have an edge into v in reverse
+            = nodes u where original edge was u → v
+```
+
+- Pattern: same Kahn loop as Course Schedule, but on the **edge-reversed** graph.
+- Nodes that leave the queue are exactly the safe ones. Sort at the end.
+- Nodes stuck with `indegree > 0` sit on / reach a cycle → unsafe.
+- **Time** `O(V + E)` | **Space** `O(V + E)`
+
+```python
+from collections import deque, defaultdict
+from typing import List
+
+class Solution:
+    def eventualSafeNodes(self, graph: List[List[int]]) -> List[int]:
+        n = len(graph)
+        rev = defaultdict(list)
+        indegree = [0] * n  # original outdegree = deps that must be safe
+
+        for u, neighbors in enumerate(graph):
+            for v in neighbors:
+                rev[v].append(u)  # reverse edge v → u
+                indegree[u] += 1
+
+        q = deque(i for i in range(n) if indegree[i] == 0)  # terminals
+        safe = []
+        while q:
+            node = q.popleft()
+            safe.append(node)
+            for prev in rev[node]:
+                indegree[prev] -= 1
+                if indegree[prev] == 0:
+                    q.append(prev)
+
+        return sorted(safe)
+```
+
+---
+
+#### Approach B: DFS 3-state (cycle detect)
+
+Same colors as directed cycle detection. A node is safe only if **none** of its paths hit a cycle.
+
+```
+state: 0 = unvisited     1 = visiting (on path / GRAY)     2 = safe (BLACK, done)
+
+  enter node → mark 1
+  if any neighbor is unsafe (returns False) → this node unsafe (leave as 1 or stay failed)
+  all neighbors safe → mark 2, return True
+
+  seeing state 1 again → back edge → cycle → unsafe
+  seeing state 2 → already proven safe
+```
+
+- Pattern: [directed cycle DFS](#directed-graph); collect nodes where `dfs(i)` is `True`.
+- Loop `0..n-1` so the answer is already sorted (no extra `sorted`).
+- **Time** `O(V + E)` | **Space** `O(V)` (`state` + recursion)
+
+```python
+from typing import List
+
+class Solution:
+    def eventualSafeNodes(self, graph: List[List[int]]) -> List[int]:
+        n = len(graph)
+        # 0 = unvisited, 1 = visiting (on path), 2 = safe
+        state = [0] * n
+
+        def dfs(node):
+            if state[node] != 0:
+                return state[node] == 2  # 2 safe, 1 = cycle / unsafe
+            state[node] = 1
+            for nb in graph[node]:
+                if not dfs(nb):
+                    return False
+            state[node] = 2
+            return True
+
+        return [i for i in range(n) if dfs(i)]
+```
