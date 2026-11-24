@@ -795,7 +795,7 @@ RLVR at scale is a systems problem as much as an ML problem. A generation step m
 
 ---
 
-# 12. Putting It All Together: How to Choose
+# 12. Putting It All Together:
 
 A practical decision guide for aligning a model today.
 
@@ -837,24 +837,3 @@ A practical decision guide for aligning a model today.
                     ▼
             aligned, reasoning model
 ```
-
----
-
-# 13. Glossary
-
-| Term                    | Meaning                                                                                            |
-| ----------------------- | -------------------------------------------------------------------------------------------------- |
-| **SFT**                 | Supervised Fine-Tuning: imitate ideal `(prompt, answer)` demonstrations                            |
-| **PEFT / LoRA / QLoRA** | Train tiny low-rank adapters instead of all weights; QLoRA quantizes the frozen base to 4-bit      |
-| **RM**                  | Reward Model: scores a response; trained on preference pairs with the Bradley-Terry loss           |
-| **RLHF**                | RL from Human Feedback: RM + PPO with a KL penalty                                                 |
-| **PPO**                 | Proximal Policy Optimization: clipped-ratio RL, four models in the loop                            |
-| **KL penalty**          | Per-token term keeping the policy close to the frozen reference model                              |
-| **DPO**                 | Direct Preference Optimization: preference training as classification, no RM or RL                 |
-| **ORPO**                | Odds Ratio Preference Optimization: merges SFT and preference training, no reference model         |
-| **KTO**                 | Kahneman-Tversky Optimization: trains on unpaired desirable / undesirable labels                   |
-| **RLOO**                | REINFORCE with a leave-one-out baseline; online, no critic                                         |
-| **GRPO**                | Group Relative Policy Optimization: group-normalized advantage, no critic; powers reasoning models |
-| **CAI / RLAIF**         | Constitutional AI: AI feedback guided by written principles replaces human labels                  |
-| **RLVR**                | RL with Verifiable Rewards: deterministic grader (tests, math checker) instead of a learned RM     |
-| **CoT**                 | Chain of Thought: step-by-step reasoning that emerges when only the final answer is rewarded       |
