@@ -269,3 +269,68 @@ Cross-region RTT (~100 ms) is too expensive on the request path. Deploy rate lim
 - **Failure**: 2–5 ms timeout; fail-open for general APIs, fail-closed or local fallback for auth/billing.
 - **Identity**: prefer user ID / API key over raw IP to avoid NAT collateral damage.
 - **Multi-DC & rollout**: edge clusters with eventual consistency; launch rules in shadow mode first; monitor `429`s, p99 latency, and fallbacks.
+
+---
+
+## Frequently asked questions
+
+**1. Why can you not rely on client-side rate limiting?**
+Clients are untrusted. Attackers, scripts, and misbehaving SDKs can bypass or modify client-side code trivially. Client-side throttling is still helpful for good UX and saving wasted network calls, but enforcement must always happen server-side.
+
+**2. Should the rate limiter live in the API gateway, a sidecar, or inside application code?**
+Prefer the API gateway (or a sidecar proxy like Envoy) when you have one, because it rejects bad traffic before it consumes app CPU, keeps limits consistent across languages, and pairs naturally with auth and TLS termination. Put it inside app code only when the limit depends on deep domain logic or you have very few services and need zero extra hops.
+
+**3. What is the difference between token bucket and leaking bucket?**
+Token bucket refills tokens up to `capacity` and allows **short bursts** as long as tokens are available, making it ideal for general APIs. Leaking bucket puts requests into a FIFO queue and drains them at a **fixed constant rate**, smoothing bursts out to protect fragile downstream systems, though queued old requests can starve newer ones.
+
+**4. What is the boundary burst problem in fixed window counter, and how do you fix it?**
+If the limit is 5 req/min, a client can send 5 requests at `12:00:59` and 5 more at `12:01:00`, slipping **10 requests through in 2 seconds** (2× the intended limit). Fix it by switching to **sliding window counter** (weights the previous window by overlap), **token bucket** (continuous refill), or **sliding window log** (exact timestamps).
+
+**5. Why does sliding window log use so much memory, and how does sliding window counter beat it?**
+Sliding window log stores the exact timestamp of every request in a Redis sorted set (`ZSET`), including rejected ones, so memory blows up under heavy abuse (often 10× to 20× more than token bucket). Sliding window counter keeps only **2 integers per key** (previous and current window counts) and approximates the rolling total using overlap weighting, staying within ~0.003% error in practice.
+
+**6. How do you pick among the five algorithms quickly?**
+Default to **token bucket** for most APIs (burst-friendly, low memory, supports weighted `cost`). Use **leaking bucket** when downstream needs a strict steady outflow, **sliding window counter** for tight rolling window quotas at low memory, **sliding window log** only for low-volume endpoints needing exact precision, and **fixed window** only for rough, simple quotas.
+
+**7. What is GCRA, and why do production gateways like it?**
+GCRA (Generic Cell Rate Algorithm) behaves like a leaky/token bucket but stores only **one value per key**: the theoretical arrival time (`TAT`). It uses less memory than storing both `tokens` and `last_refill`, maps cleanly to a single key in Redis (used by `redis-cell`), and is mathematically exact without needing background timers.
+
+**8. Two requests for the same user arrive at the exact same millisecond with only 1 token left. What happens?**
+A naive `GET -> compute -> SET` lets both read `tokens = 1`, subtract 1, and pass, violating the limit (a read-modify-write race condition). Fix it by executing refill, check, decrement, and `EXPIRE` inside a single **Redis Lua script**, which runs atomically on Redis's single thread so only one request gets the token and the other gets `429`.
+
+**9. Why not use distributed locks instead of Redis Lua scripts?**
+Locks add extra network round-trips, serialize unrelated traffic, hurt tail latency under contention, and require careful lease/TTL handling if a lock holder crashes. A Lua script runs atomically in microseconds directly inside Redis with no lock coordination overhead.
+
+**10. What happens if two rate limiter servers have skewed system clocks?**
+If you pass `now` from each app server's clock, a node that is 2 seconds behind can miscalculate refills or grant free tokens. Fix it by calling **`redis.call("TIME")`** inside the Lua script so all checks share one authoritative clock, and still guard elapsed time with `math.max(0, now - last)`.
+
+**11. Why use Redis instead of a relational database like Postgres or MySQL?**
+Every API request hits the rate limiter, so disk I/O and transactional row locking on an RDBMS quickly become the bottleneck and add tens of milliseconds of latency. Redis keeps counters in RAM for sub-millisecond ops, executes Lua atomically, and supports automatic key cleanup via `EXPIRE`.
+
+**12. How do you stop inactive users from leaking memory in Redis forever?**
+Always attach a TTL when updating a key: for token bucket, `EXPIRE key (ceil(capacity / rate) + 1)` seconds guarantees the key only lives until the bucket would have fully refilled anyway. Pair this with an eviction policy (e.g. `allkeys-lru`) as a safety net so Redis never OOMs during an IP-spoofing attack.
+
+**13. Redis goes down or times out. Do you fail-open or fail-closed?**
+Put a tight timeout (2 to 5 ms) on Redis calls first. For **general public APIs**, **fail-open** (allow traffic and alert) so a limiter outage does not take down the entire product. For **auth/login, billing, or paid third-party APIs**, **fail-closed** (or fall back to a conservative local in-memory limiter) to prevent brute-force attacks or runaway cost.
+
+**14. At 1M+ QPS, a remote Redis hop per request adds latency and load. How do you optimize it?**
+Keep hot state closer to the caller with one of two patterns: (1) **local counters + async batch sync**, updating in-memory counts on each gateway node and flushing deltas to Redis every 100 to 500 ms; or (2) **quota/token leasing**, where each node leases a batch of tokens (e.g. 50) in a single Redis call and serves locally until exhausted. Both trade a small bounded overshoot for sub-millisecond checks.
+
+**15. With many rate limiter servers behind a load balancer, why avoid sticky sessions?**
+Sticky sessions route one user to one node so local state stays consistent, but they break on node crashes or autoscaling events and create uneven load distribution when heavy users cluster on one box. Keep limiter nodes **stateless** and share counters through a centralized **Redis cluster** sharded by rate-limit key.
+
+**16. A single viral API key or bot hammers one Redis shard (hot key problem). How do you handle it?**
+First, cache confirmed **blocked keys locally** in gateway memory ("reject until T") so abusive traffic stops hitting Redis altogether. Second, for legitimately massive keys that must keep counting accurately, split the counter into `N` sub-keys (`key:0`..`key:N-1`) spread across shards and aggregate periodically, or enforce a coarse edge limit upstream.
+
+**17. How do you enforce a global limit (e.g. 100 req/min) across US, EU, and Asia data centers?**
+Synchronizing a counter synchronously across continents adds 100+ ms to every request, which is unacceptable. Either **split the quota across regions** (static or dynamically rebalanced based on traffic, e.g. US 60 / EU 40) or keep **local regional Redis clusters** and sync asynchronously with eventual consistency, accepting minor overshoot if a user hops regions rapidly.
+
+**18. Rate limiting by IP breaks an entire office or mobile carrier behind NAT. How do you avoid that?**
+Prefer **authenticated identity** (`user_id`, `api_key`, or `tenant_id`) whenever a request carries a valid token. Use IP-based limiting mainly for unauthenticated endpoints (login, signup, public search), with more generous bursts or layered signals (IP + endpoint + device/TLS fingerprint) to limit collateral damage.
+
+**19. How do you support different tiers (Free, Pro, internal) and expensive endpoints like LLM APIs?**
+Extract the caller's tier from the auth/JWT layer before the limiter runs, then match against composite keys (`rate:{tenant}:{tier}:{user}:{endpoint}`) using rules cached in gateway memory and refreshed from a config store (DB, etcd, or pub/sub). Evaluate cheapest/broadest rules first (global → tenant → user → endpoint) and pass a variable **`cost`** (such as estimated tokens or query weight) into the token bucket Lua script instead of always deducting `1`.
+
+**20. How do you roll out new rules safely, and what should a `429` response look like?**
+Ship new rules in **shadow (dry-run) mode** first, logging *"would have returned 429"* to verify false positives before enforcing, and monitor `429` rates by rule, p99 limiter latency, and Redis errors. When enforcing, return `429 Too Many Requests` with `X-Ratelimit-Limit`, `X-Ratelimit-Remaining`, `X-Ratelimit-Reset` (or `Retry-After` seconds), and have clients retry using **exponential backoff with jitter** to avoid synchronized retry storms.
+
