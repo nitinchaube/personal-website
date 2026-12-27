@@ -307,3 +307,85 @@ A few things worth calling out:
 - Because search is expensive (every simulate step is a real LLM call plus a real tool call), the UCT formula's exploration bonus matters a lot, it's what stops the search from just hammering the same promising-looking branch over and over and instead makes it occasionally check whether a less-explored branch might actually be better.
 
 The name is literal: it's ReAct-style **acting** (real tool calls, real observations) wrapped inside a tree **search** (MCTS, systematic branching and backtracking) with reflection folded in for **planning** correction, so the agent can both look ahead before committing and learn from a failed branch without restarting the whole task. On GPT-4, LATS pushed HumanEval pass@1 to state-of-the-art, and on GPT-3.5 it roughly doubled ReAct's score on HotPotQA and matched fine-tuned performance on WebShop, all purely through search and prompting, no weight updates.
+
+---
+
+# Lifelong Learning & Skill Libraries
+
+Papers on agents that keep getting better *across* tasks, accumulating reusable skills over time instead of starting from zero every episode.
+
+## Voyager: An Open-Ended Embodied Agent with Large Language Models
+
+Published: 2023-05-25 | [https://arxiv.org/abs/2305.16291](https://arxiv.org/abs/2305.16291)
+
+Reflexion and LATS help an agent get one task right. But a human playing a game doesn't just solve one task, they keep playing, pick their own next goals, and get more capable over time because everything they learned earlier carries forward. Voyager tries to build that kind of **lifelong learner** in Minecraft: an agent dropped into an open world with no fixed objective, whose only goal is to "discover as many diverse things as possible". It's powered by GPT-4 through plain API calls, with no fine-tuning and no gradient updates at all.
+
+The trick that makes it work is that Voyager's "actions" are **code**. Instead of outputting low-level keypresses, GPT-4 writes JavaScript programs against Mineflayer (a Minecraft bot API), things like `mineWoodLog(bot)` or `craftStoneSword(bot)`. Code is a great unit of skill because it's composable (a new skill can call old ones), interpretable, and can be saved and reused later. The system has three pieces:
+
+- **Automatic curriculum** - GPT-4 looks at the agent's current state (inventory, nearby blocks, biome, health, what it's already done and failed) and proposes the next task, aiming for something just slightly harder than what it can do now. "You have wood and a crafting table, try crafting a wooden pickaxe." This is what makes it open-ended: nobody hands it a task list, it keeps generating its own goals.
+- **Skill library** - every program that successfully completes a task gets saved. Each skill is indexed by an embedding of its description, so when a new task comes in, the most relevant skills (top 5) are retrieved and shown to GPT-4 as building blocks. Complex skills end up composed of simpler ones, so the library compounds: a `craftIronPickaxe` skill can just call the already-verified `mineIronOre` and `smeltIron` skills.
+- **Iterative prompting** - code rarely works on the first try, so Voyager runs it and feeds three kinds of feedback back to GPT-4: **environment feedback** ("I need 2 more planks"), **execution errors** (the actual JavaScript stack trace), and **self-verification**, where a separate GPT-4 call acts as a critic, checks whether the task is actually done, and if not explains why. GPT-4 rewrites the code and tries again, for up to 4 rounds before giving up and asking the curriculum for a different task.
+
+```
+   ┌──────────────────────┐   "craft a stone pickaxe"
+   │ AUTOMATIC CURRICULUM │─────────────────────────────┐
+   │ (proposes next task) │                             │
+   └──────────────────────┘                             ▼
+              ▲                              ┌─────────────────────┐
+              │ new state,                   │  GPT-4 writes code  │◀── top-5 relevant skills
+              │ progress so far              │  (JS / Mineflayer)  │     retrieved from library
+              │                              └─────────────────────┘
+              │                                        │ run in Minecraft
+              │                                        ▼
+              │                              ┌─────────────────────┐
+              │                              │ env feedback +      │
+              │                              │ execution errors +  │── failed? refine code
+              │                              │ self-verification   │   (up to 4 rounds)
+              │                              └─────────────────────┘
+              │                                        │ success
+              │                                        ▼
+              │                              ┌─────────────────────┐
+              └──────────────────────────────│   SKILL LIBRARY     │
+                                             │ (save verified code)│
+                                             └─────────────────────┘
+```
+
+Here's the whole loop in pseudo code:
+
+```python
+skill_library = {}                                   # description embedding -> code
+completed, failed = [], []
+
+while True:
+    # CURRICULUM: GPT-4 picks the next goal based on where the agent is now
+    task = gpt4.propose_task(agent.state(), completed, failed)
+
+    # RETRIEVE: pull in relevant skills the agent already knows
+    skills = skill_library.top_k(embed(task), k=5)
+
+    code, feedback = None, None
+    for attempt in range(4):
+        # write (or rewrite) a program for this task, reusing known skills
+        code = gpt4.write_code(task, skills, agent.state(), code, feedback)
+        env_feedback, errors = minecraft.execute(code)
+
+        # SELF-VERIFY: a separate GPT-4 critic checks if the task is really done
+        success, critique = gpt4.verify(task, agent.state())
+        if success:
+            break
+        feedback = (env_feedback, errors, critique)
+
+    if success:
+        skill_library.add(embed(gpt4.describe(code)), code)   # skill is now reusable
+        completed.append(task)
+    else:
+        failed.append(task)                          # curriculum will steer around it
+```
+
+A few things worth calling out:
+
+- The skill library is what makes this *lifelong*. Reflexion's memory is a list of lessons for one task; Voyager's memory is a growing library of **working programs** that every future task can use. That's also how it avoids catastrophic forgetting: skills are just stored code, so learning something new can't overwrite something old.
+- Only **verified** code goes into the library. Self-verification is the gatekeeper, without it the library would fill up with programs that look plausible but don't actually work, and every future skill built on top of them would inherit the bugs.
+- The curriculum's "failed" list matters. If crafting iron armor keeps failing, the curriculum can propose something else (go find more iron first) and come back later, much like a person putting a hard quest aside until they're better equipped.
+
+**Results.** Compared to prior LLM agents (ReAct, Reflexion, AutoGPT) in the same setup, Voyager collected **3.3x more unique items**, traveled **2.3x longer distances**, and unlocked key tech-tree milestones (wooden → stone → iron tools) up to **15.3x faster**. It was the only method to reach diamond tools. And the skill library transfers: dropped into a brand new Minecraft world with unseen tasks, Voyager solved them using its existing skills, while the baselines mostly couldn't. Handing Voyager's skill library to AutoGPT improved AutoGPT too, so the library is a useful asset on its own, separate from the agent that built it.
