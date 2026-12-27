@@ -1,0 +1,107 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="860" height="440" viewBox="0 0 860 440" role="img" aria-label="Distributed rate limiter architecture">
+  <style>
+    text{font-family:system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;fill:#222}
+    .mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+    .h1{font-size:17px;font-weight:700;fill:#151515}
+    .sub{font-size:12.5px;fill:#6b6b6b}
+    .eyebrow{font-size:10px;font-weight:700;letter-spacing:.09em}
+    .bt{font-size:13px;font-weight:700;fill:#1a1a1a}
+    .bs{font-size:10.8px;fill:#6b6b6b}
+    .lbl{font-size:10.5px;font-weight:600}
+    .small{font-size:11px;fill:#6b6b6b}
+  </style>
+  <defs>
+    <marker id="ar-g" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#1e8e3e"/></marker>
+    <marker id="ar-r" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#d93025"/></marker>
+    <marker id="ar-b" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto"><path d="M0,0 L6,3 L0,6 z" fill="#1a73e8"/></marker>
+    <marker id="ar-b2" markerWidth="6" markerHeight="6" refX="1" refY="3" orient="auto"><path d="M6,0 L0,3 L6,6 z" fill="#1a73e8"/></marker>
+    <marker id="ar-m" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#9a988f"/></marker>
+    <marker id="ar-a" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#d98200"/></marker>
+  </defs>
+
+  <rect x="0.5" y="0.5" width="859" height="439" rx="10" fill="#fbfaf6" stroke="#e6e4dd"/>
+
+  <text class="h1" x="28" y="36">Distributed rate limiter architecture</text>
+  <text class="sub" x="28" y="57">Config loads asynchronously from the top. The request path stays entirely in memory across gateway and Redis.</text>
+
+  <!-- Subtle zone bands -->
+  <text class="eyebrow" x="28" y="92" fill="#8a8a80">CONTROL PLANE (ASYNC)</text>
+  <line x1="28" y1="158" x2="832" y2="158" stroke="#ecebe4" stroke-dasharray="4 4"/>
+  <text class="eyebrow" x="28" y="177" fill="#1a73e8">HOT PATH (LOW SINGLE-DIGIT ms)</text>
+
+  <!-- ===== CONTROL PLANE ===== -->
+  <rect x="235" y="98" width="170" height="44" rx="7" fill="#ffffff" stroke="#e2e0d9"/>
+  <rect x="235" y="98" width="4" height="44" rx="2" fill="#9aa0a6"/>
+  <text class="bt" x="252" y="117">Rules store</text>
+  <text class="bs" x="252" y="133">YAML / JSON config on DB</text>
+
+  <rect x="445" y="98" width="150" height="44" rx="7" fill="#ffffff" stroke="#e2e0d9"/>
+  <rect x="445" y="98" width="4" height="44" rx="2" fill="#a142f4"/>
+  <text class="bt" x="462" y="117">Rule workers</text>
+  <text class="bs" x="462" y="133">pull &amp; refresh rules</text>
+
+  <path d="M405 120 h34" stroke="#9a988f" stroke-width="1.5" stroke-dasharray="4 3" marker-end="url(#ar-m)"/>
+  <path d="M520 142 v52" stroke="#9a988f" stroke-width="1.5" stroke-dasharray="4 3" marker-end="url(#ar-m)"/>
+  <text class="small" x="528" y="174">sync</text>
+
+  <!-- ===== CLIENT ===== -->
+  <rect x="28" y="206" width="132" height="72" rx="8" fill="#ffffff" stroke="#e2e0d9"/>
+  <rect x="28" y="206" width="132" height="4" rx="2" fill="#9aa0a6"/>
+  <text class="bt" x="94" y="238" text-anchor="middle">Client</text>
+  <text class="bs" x="94" y="256" text-anchor="middle">Web / Mobile / SDK</text>
+
+  <!-- ===== RATE LIMITER MIDDLEWARE / GATEWAY ===== -->
+  <rect x="235" y="196" width="330" height="92" rx="8" fill="#ffffff" stroke="#a8c7f5" stroke-width="1.5"/>
+  <rect x="235" y="196" width="330" height="4" rx="2" fill="#1a73e8"/>
+  <text class="bt" x="252" y="222">Rate limiter (API gateway)</text>
+  <text class="bs" x="252" y="240">Stateless nodes behind LB</text>
+  <text class="bs" x="252" y="256">global → tenant → user → endpoint</text>
+
+  <!-- Inner Rules Cache pill -->
+  <rect x="457" y="210" width="94" height="58" rx="6" fill="#f3e8fd" stroke="#d7aefb"/>
+  <text class="lbl" x="504" y="234" text-anchor="middle" fill="#681da8">Rules cache</text>
+  <text class="bs" x="504" y="250" text-anchor="middle" fill="#7c43bd">in memory</text>
+
+  <!-- Client -> Gateway -->
+  <path d="M160 232 h69" stroke="#1a73e8" stroke-width="1.8" marker-end="url(#ar-b)"/>
+  <text class="lbl" x="195" y="224" text-anchor="middle" fill="#1a73e8">HTTP</text>
+
+  <!-- Gateway -> Client (429 Rejected) -->
+  <path d="M235 262 h-69" stroke="#d93025" stroke-width="1.8" marker-end="url(#ar-r)"/>
+  <text class="lbl" x="198" y="280" text-anchor="middle" fill="#d93025">429 + headers</text>
+
+  <!-- ===== API SERVERS ===== -->
+  <rect x="652" y="206" width="180" height="72" rx="8" fill="#e6f4ea" stroke="#a8dab5"/>
+  <rect x="652" y="206" width="180" height="4" rx="2" fill="#1e8e3e"/>
+  <text class="bt" x="742" y="238" text-anchor="middle" fill="#137333">API servers</text>
+  <text class="bs" x="742" y="256" text-anchor="middle" fill="#1e6f3b">Core backend services</text>
+
+  <!-- Gateway -> API Servers -->
+  <path d="M565 242 h81" stroke="#1e8e3e" stroke-width="1.8" marker-end="url(#ar-g)"/>
+  <text class="lbl" x="606" y="233" text-anchor="middle" fill="#1e8e3e">allowed</text>
+
+  <!-- ===== BOTTOM ROW: REDIS + MESSAGE QUEUE ===== -->
+  <!-- Redis Cluster -->
+  <rect x="235" y="324" width="330" height="62" rx="8" fill="#ffffff" stroke="#e2e0d9"/>
+  <rect x="235" y="324" width="330" height="4" rx="2" fill="#d93025"/>
+  <text class="bt" x="252" y="349">Redis cluster (sharded counters)</text>
+  <text class="bs mono" x="252" y="368" font-size="10">Lua atomic · HSET + EXPIRE · 2–5 ms timeout</text>
+
+  <!-- Gateway <-> Redis -->
+  <path d="M398 290 v32" stroke="#1a73e8" stroke-width="1.8" marker-start="url(#ar-b2)" marker-end="url(#ar-b)"/>
+  <text class="small" x="408" y="310">atomic check / update</text>
+
+  <!-- Message Queue (optional deferred work) -->
+  <rect x="652" y="324" width="180" height="62" rx="8" fill="#fef7e0" stroke="#fdd663"/>
+  <rect x="652" y="324" width="180" height="4" rx="2" fill="#f9ab00"/>
+  <text class="bt" x="742" y="349" text-anchor="middle" fill="#8a5400">Message queue</text>
+  <text class="bs" x="742" y="368" text-anchor="middle" fill="#9a6404">Optional: retry later</text>
+
+  <!-- Gateway -> Message Queue -->
+  <path d="M565 270 h28 v85 h53" fill="none" stroke="#d98200" stroke-width="1.5" stroke-dasharray="5 3" marker-end="url(#ar-a)"/>
+  <text class="lbl" x="622" y="346" text-anchor="middle" fill="#b06000">defer</text>
+
+  <!-- Footer -->
+  <line x1="28" y1="404" x2="832" y2="404" stroke="#ecebe4"/>
+  <text class="small" x="28" y="424">Rejected calls return <tspan class="mono" font-weight="600" fill="#333">429</tspan> with <tspan class="mono">X-Ratelimit-Limit / Remaining / Retry-After</tspan>. Redis timeout: fail-open (general) or fail-closed (auth / billing).</text>
+</svg>

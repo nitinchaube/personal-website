@@ -37,7 +37,7 @@ Assume **100M active keys (users/IPs)** and **1M peak QPS** globally:
 
 - **Memory (token bucket)**: ~100 bytes/key (key + `tokens` + `last_refill` + Redis metadata).
   `100M × 100 B ≈ 10 GB` (budget ~25–30 GB total with replication and headroom).
-- **Memory contrast (sliding window log)**: 100 timestamps/key × ~16–24 B (sorted-set overhead) ≈ **160–240 GB** — and grows unboundedly under heavy abuse if rejected requests are logged.
+- **Memory contrast (sliding window log)**: 100 timestamps/key × ~16–24 B (sorted-set overhead) ≈ **160–240 GB**, and grows unboundedly under heavy abuse if rejected requests are logged.
 - **Throughput**: one Redis primary handles ~50k–100k simple/Lua ops/sec.
   `1M QPS / 50k–100k ≈ 10–20 primary shards` (+ replicas for failover).
 - **Latency budget**: a single same-DC Redis hop takes ~0.3–1 ms. If every call cannot afford that hop, use local batching / quota leasing (covered in the deep dive).
@@ -48,37 +48,18 @@ Assume **100M active keys (users/IPs)** and **1M peak QPS** globally:
 
 ### Where to put the rate limiter
 
-```
-   client ──▶ ┌──────────────────┐  allowed   ┌─────────────┐
-              │   RATE LIMITER   │──────────▶ │ API SERVERS │
-              │  (API gateway /  │            └─────────────┘
-              │   middleware)    │
-              └────────┬─────────┘
-         over limit    │
-   ◀── 429 Too Many Requests
-```
+![Distributed rate limiter architecture: async rule loading above, stateless API gateway and Redis cluster on the hot path, 429 headers back to the client or optional message queue](assets/SD-RateLimiter/architecture.svg)
 
 - **API gateway (default)**: already terminates TLS and handles auth, routing, and IP filtering. Managed/commercial gateways save build effort when bandwidth is tight.
-- **Custom middleware**: makes sense if you need full control over algorithms, weighted costs, or custom routing rules—keep it as a shared library/sidecar so microservices do not re-implement it inconsistently.
+- **Custom middleware**: makes sense if you need full control over algorithms, weighted costs, or custom routing rules. Keep it as a shared library/sidecar so microservices do not re-implement it inconsistently.
 
 ### Rate limiting algorithms
+
+![Comparison of the five rate limiting algorithms: token bucket, leaking bucket, fixed window counter, sliding window log, and sliding window counter](assets/SD-RateLimiter/algorithms.svg)
 
 #### 1. Token bucket
 
 A bucket holds up to `capacity` tokens. Tokens refill at `rate` per second, capped at `capacity`. Each request consumes **1 token** (or `cost` units for weighted limits). If there are enough tokens, forward the request; otherwise reject it.
-
-```
-          refill: r tokens/sec
-                  │
-                  ▼
-            ┌───────────┐
-            │ ● ● ● ●   │  bucket size = capacity (4)
-            └─────┬─────┘
-                  │ request arrives → takes 1 (or cost) token
-        enough? ──┴─── yes ──▶ forward request
-                   │
-                   no ──▶ drop (429)
-```
 
 Two parameters control behavior:
 
@@ -127,30 +108,13 @@ return {1, math.floor(tokens), 0}
 
 Requests enter a **FIFO queue**. If the queue is full, new requests are dropped. Requests drain out at a fixed rate.
 
-```
-   requests ──▶ ┌──────────────────┐  queue full? ──▶ drop (429)
-                │ [r4][r3][r2][r1] │  FIFO queue (bucket size)
-                └────────┬─────────┘
-                         │ fixed outflow rate
-                         ▼
-                    API servers
-```
-
-- **Pros**: bounded memory, **smooth and constant output rate**—ideal when downstream systems need a steady pace.
+- **Pros**: bounded memory, **smooth and constant output rate**. Ideal when downstream systems need a steady pace.
 - **Cons**: bursts fill the queue with old requests and starve newer ones; hard to tune.
 - **Used by**: Shopify, network traffic shaping.
 
 #### 3. Fixed window counter
 
-Divide time into fixed intervals (e.g. 1 minute) and keep one counter per window (`INCR` + `EXPIRE`). Drop requests once the count exceeds the limit until the window resets.
-
-```
-   limit = 5/min
-   | 12:00:00    12:00:59 | 12:01:00    12:01:59 |
-   |               ✓✓✓✓✓  | ✓✓✓✓✓                |
-                   └──────┴──────┘
-                   10 requests in 2s! (boundary burst)
-```
+Divide time into fixed intervals (e.g. 1 minute) and keep one counter per window (`INCR` + `EXPIRE`). Drop requests once the count exceeds the limit until the window resets. With a limit of 5/min, 5 requests at `12:00:59` and 5 more at `12:01:00` let **10 requests through in 2 seconds**.
 
 - **Pros**: lowest memory, trivial to implement.
 - **Cons**: **up to 2× burst at window boundaries**.
@@ -159,16 +123,7 @@ Divide time into fixed intervals (e.g. 1 minute) and keep one counter per window
 
 Store every request timestamp in a Redis sorted set (`ZSET`). On each request: drop scores `< now - window`, add the new timestamp, and allow only if `ZCARD ≤ limit`.
 
-```
-   limit = 2/min, window = 60s
-
-   1:00:01  log: [1:00:01]                         size 1 ≤ 2 → allow
-   1:00:30  log: [1:00:01, 1:00:30]                size 2 ≤ 2 → allow
-   1:00:50  log: [1:00:01, 1:00:30, 1:00:50]       size 3 > 2 → drop
-   1:01:40  remove < 1:00:40 → [1:00:50, 1:01:40]  size 2 ≤ 2 → allow
-```
-
-- **Pros**: **exact**—never exceeds the limit in any rolling window.
+- **Pros**: **exact**. Never exceeds the limit in any rolling window.
 - **Cons**: **high memory**, because every timestamp is stored (including rejected requests).
 
 #### 5. Sliding window counter
@@ -176,19 +131,10 @@ Store every request timestamp in a Redis sorted set (`ZSET`). On each request: d
 Hybrid of fixed window counter and sliding window log. Keep counts for the previous and current fixed windows and weight the previous window by its overlap with the rolling window:
 
 ```
-   count = current_window_count + previous_window_count × overlap_percentage
+count = current_window_count + previous_window_count × overlap_percentage
 ```
 
-Example: `limit = 7/min`, request arrives **30% into** the current minute (**70%** overlap with the previous minute):
-
-```
-   |  previous min: 5  |  current min: 3  |
-                       ◄──── 30% ────►
-           └─────────── 1 min rolling ───────────┘
-                   70% overlap        30%
-
-   estimate = 3 + 5 × 0.70 = 6.5  <  7  →  allow
-```
+With `limit = 7/min`, if a request arrives 30% into the current minute (70% overlap with the previous minute containing 5 requests, and 3 in the current): `3 + 5 × 0.70 = 6.5 < 7`, so allow.
 
 - **Pros**: smooths boundary spikes with only **2 counters per key**.
 - **Cons**: approximate (assumes even distribution across the previous window); in practice very close (Cloudflare measured ~0.003% misclassification).
@@ -206,54 +152,13 @@ Example: `limit = 7/min`, request arrives **30% into** the current minute (**70%
 
 Also worth noting: **GCRA** (Generic Cell Rate Algorithm) implements a leaky/token bucket using a single timestamp per key (the theoretical arrival time), as used by `redis-cell`.
 
-### High-level architecture
+### Storage choice
 
-Do not put counters in a disk-backed relational DB—disk I/O kills request latency. Use an in-memory store like **Redis** (fast, atomic scripts, built-in TTL via `EXPIRE`).
-
-```
-   client ──▶ ┌──────────────────────────┐    allowed    ┌─────────────┐
-              │  RATE LIMITER MIDDLEWARE │──────────────▶│ API SERVERS │
-              └────────────┬─────────────┘               └─────────────┘
-                           │ atomic check + update
-                           ▼
-                      ┌─────────┐
-                      │  REDIS  │  in-memory, TTL (Lua / INCR + EXPIRE)
-                      └─────────┘
-```
+Do not put counters in a disk-backed relational DB: disk I/O kills request latency. Use an in-memory store like **Redis** (fast, atomic Lua scripts, built-in TTL via `EXPIRE`), as shown in the architecture diagram above.
 
 ---
 
 ## Deep dive
-
-### Detailed architecture
-
-```
-                              ┌───────────────┐
-                              │ Rules on disk │
-                              └───────┬───────┘
-                                      │ pull periodically
-                                      ▼
-                                ┌───────────┐
-                                │  Workers  │
-                                └─────┬─────┘
-                                      │ sync
-                                      ▼
-   ┌────────┐    HTTP      ┌──────────────────────┐    allowed    ┌─────────────┐
-   │ Client │─────────────▶│     Rate limiter     │──────────────▶│ API Servers │
-   └────────┘              │      middleware      │               └─────────────┘
-        ▲                  │    ┌─────────────┐   │
-        │                  │    │ Rules cache │   │
-        │                  │    └─────────────┘   │
-        │                  └───┬──────────────┬───┘
-        │  429 + headers       │              │ atomic check / update
-        │  (if dropped)        ▼              ▼
-        └────────── [drop OR enqueue]    ┌─────────┐
-                           │             │  Redis  │
-                           ▼             └─────────┘
-                    ┌──────────────┐
-                    │Message Queue │  (process later if needed)
-                    └──────────────┘
-```
 
 ### Rules and hierarchical evaluation
 
@@ -295,35 +200,17 @@ On limit exceeded, return **HTTP `429 Too Many Requests`**. Depending on the wor
 
 ### Distributed environment challenges
 
+![Two distributed traps: race conditions on read-modify-write fixed by atomic Redis Lua scripts, and split node state fixed by stateless limiters sharing a centralized Redis cluster](assets/SD-RateLimiter/distributed.svg)
+
 #### 1. Race conditions
 
-Two concurrent requests can read the same counter before either writes back:
-
-```
-   Redis counter = 3 (limit = 5)
-
-   Request A: reads 3 ──────────┐      writes 4 (3 + 1)
-   Request B:      reads 3 ─────┴───── writes 4 (3 + 1)
-
-   Expected: 5   Actual: 4  (1 request slipped by)
-```
+Two concurrent requests can read the same counter before either writes back, silently losing an increment:
 
 - **Avoid locks**: lock contention crushes throughput on hot paths.
 - **Use Redis Lua scripts** (preferred): entire read → refill/check → write runs atomically.
 - **Use Redis sorted sets** with atomic commands/pipelines for sliding window log.
 
 #### 2. Synchronization across nodes
-
-```
-   PROBLEM: isolated local state           FIX: centralized Redis cluster
-
-   Client 1 ─┐   ┌───────────┐             Client 1 ─┐   ┌───────────┐
-             ├──▶│ Limiter 1 │ (own state)           ├──▶│ Limiter 1 │──┐
-             │   └───────────┘                       │   └───────────┘  │   ┌───────┐
-   Client 2 ─┤   ┌───────────┐             Client 2 ─┤   ┌───────────┐  ├──▶│ Redis │
-             └──▶│ Limiter 2 │ (own state)           └──▶│ Limiter 2 │──┘   └───────┘
-                 └───────────┘                           └───────────┘
-```
 
 - **Avoid sticky sessions**: pinning a user to one limiter node scales poorly and breaks on node failure or restart.
 - **Centralize state in a Redis cluster** (sharded by rate-limit key) so every stateless limiter node sees the same global state.

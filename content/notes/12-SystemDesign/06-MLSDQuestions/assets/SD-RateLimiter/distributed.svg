@@ -1,0 +1,92 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="860" height="365" viewBox="0 0 860 365" role="img" aria-label="Distributed rate limiting challenges: race conditions and synchronization">
+  <style>
+    text{font-family:system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;fill:#222}
+    .mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+    .h1{font-size:17px;font-weight:700;fill:#151515}
+    .sub{font-size:12.5px;fill:#6b6b6b}
+    .eyebrow{font-size:10px;font-weight:700;letter-spacing:.09em}
+    .bt{font-size:12.5px;font-weight:700;fill:#1a1a1a}
+    .bs{font-size:10.5px;fill:#6b6b6b}
+    .lbl{font-size:10.3px;font-weight:600}
+    .small{font-size:10.5px;fill:#555}
+  </style>
+  <defs>
+    <marker id="dr" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto"><path d="M0,0 L7,3.5 L0,7 z" fill="#d93025"/></marker>
+    <marker id="dg" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto"><path d="M0,0 L7,3.5 L0,7 z" fill="#1e8e3e"/></marker>
+    <marker id="dm" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto"><path d="M0,0 L7,3.5 L0,7 z" fill="#9a988f"/></marker>
+  </defs>
+
+  <rect x="0.5" y="0.5" width="859" height="364" rx="10" fill="#fbfaf6" stroke="#e6e4dd"/>
+
+  <text class="h1" x="28" y="36">Two distributed traps, and how to fix them</text>
+  <text class="sub" x="28" y="57">Scaling past one server breaks naive counters through concurrent writes and split node state.</text>
+
+  <!-- ===== LEFT PANEL: RACE CONDITIONS ===== -->
+  <rect x="28" y="78" width="392" height="238" rx="8" fill="#ffffff" stroke="#e2e0d9"/>
+  <rect x="28" y="78" width="392" height="4" rx="2" fill="#d93025"/>
+  <text class="eyebrow" x="46" y="102" fill="#d93025">PROBLEM 1 · CONCURRENCY</text>
+  <text class="bt" x="46" y="121">Race condition on read-modify-write</text>
+
+  <!-- Bad timeline -->
+  <rect x="46" y="136" width="356" height="82" rx="6" fill="#fce8e6" stroke="#f5c2c0"/>
+  <text class="lbl" x="58" y="153" fill="#b31412">Without atomicity (Redis counter = 3)</text>
+  <text class="small mono" x="58" y="176">Req A</text>
+  <line x1="108" y1="172" x2="310" y2="172" stroke="#d93025" stroke-width="2" marker-end="url(#dr)"/>
+  <rect x="116" y="162" width="54" height="19" rx="3" fill="#fff" stroke="#d93025"/>
+  <text class="small mono" x="143" y="175" text-anchor="middle">read 3</text>
+  <rect x="242" y="162" width="60" height="19" rx="3" fill="#fff" stroke="#d93025"/>
+  <text class="small mono" x="272" y="175" text-anchor="middle">write 4</text>
+
+  <text class="small mono" x="58" y="203">Req B</text>
+  <line x1="108" y1="199" x2="310" y2="199" stroke="#d93025" stroke-width="2" marker-end="url(#dr)"/>
+  <rect x="146" y="189" width="54" height="19" rx="3" fill="#fff" stroke="#d93025"/>
+  <text class="small mono" x="173" y="202" text-anchor="middle">read 3</text>
+  <rect x="242" y="189" width="60" height="19" rx="3" fill="#fff" stroke="#d93025"/>
+  <text class="small mono" x="272" y="202" text-anchor="middle">write 4</text>
+
+  <text class="lbl" x="358" y="186" text-anchor="middle" fill="#b31412">lost +1</text>
+  <text class="small" x="358" y="201" text-anchor="middle" fill="#b31412">(4 ≠ 5)</text>
+
+  <!-- Fix box -->
+  <rect x="46" y="232" width="356" height="68" rx="6" fill="#e6f4ea" stroke="#a8dab5"/>
+  <text class="lbl" x="58" y="250" fill="#137333">Fix: atomic Redis Lua script</text>
+  <text class="bs mono" x="58" y="270">Req A: [read 3 → check → write 4]</text>
+  <text class="bs mono" x="58" y="287">Req B: [read 4 → check → write 5]  ✓ zero overlap</text>
+
+  <!-- ===== RIGHT PANEL: SYNCHRONIZATION ===== -->
+  <rect x="440" y="78" width="392" height="238" rx="8" fill="#ffffff" stroke="#e2e0d9"/>
+  <rect x="440" y="78" width="392" height="4" rx="2" fill="#1a73e8"/>
+  <text class="eyebrow" x="458" y="102" fill="#1a73e8">PROBLEM 2 · MULTIPLE NODES</text>
+  <text class="bt" x="458" y="121">Synchronizing counters across limiters</text>
+
+  <!-- Bad side: isolated state -->
+  <rect x="458" y="136" width="356" height="72" rx="6" fill="#fce8e6" stroke="#f5c2c0"/>
+  <text class="lbl" x="470" y="153" fill="#b31412">Avoid: isolated local memory or sticky sessions</text>
+  <rect x="472" y="164" width="110" height="32" rx="5" fill="#fff" stroke="#d93025"/>
+  <text class="small" x="527" y="184" text-anchor="middle">Limiter 1 (2/5)</text>
+  <rect x="610" y="164" width="110" height="32" rx="5" fill="#fff" stroke="#d93025"/>
+  <text class="small" x="665" y="184" text-anchor="middle">Limiter 2 (2/5)</text>
+  <text class="small" x="768" y="177" text-anchor="middle" fill="#b31412" font-weight="600">split view</text>
+  <text class="small" x="768" y="191" text-anchor="middle" fill="#b31412">or fragile</text>
+
+  <!-- Good side: shared Redis cluster -->
+  <rect x="458" y="220" width="356" height="80" rx="6" fill="#e6f4ea" stroke="#a8dab5"/>
+  <text class="lbl" x="470" y="237" fill="#137333">Fix: stateless limiters + centralized Redis cluster</text>
+  <rect x="472" y="246" width="96" height="22" rx="4" fill="#fff" stroke="#1e8e3e"/>
+  <text class="small" x="520" y="261" text-anchor="middle">Limiter 1</text>
+  <rect x="472" y="272" width="96" height="22" rx="4" fill="#fff" stroke="#1e8e3e"/>
+  <text class="small" x="520" y="287" text-anchor="middle">Limiter 2</text>
+
+  <path d="M568 257 L614 265" fill="none" stroke="#1e8e3e" stroke-width="1.5" marker-end="url(#dg)"/>
+  <path d="M568 283 L614 275" fill="none" stroke="#1e8e3e" stroke-width="1.5" marker-end="url(#dg)"/>
+
+  <rect x="620" y="250" width="128" height="40" rx="6" fill="#fff" stroke="#1e8e3e" stroke-width="1.6"/>
+  <text class="bt" x="684" y="268" text-anchor="middle" font-size="11.5" fill="#137333">Redis cluster</text>
+  <text class="bs" x="684" y="283" text-anchor="middle" font-size="9.8">single shared count</text>
+  <text class="small" x="781" y="267" text-anchor="middle" fill="#137333" font-weight="600">4/5</text>
+  <text class="small" x="781" y="281" text-anchor="middle" fill="#137333">accurate</text>
+
+  <!-- Footer -->
+  <line x1="28" y1="332" x2="832" y2="332" stroke="#ecebe4"/>
+  <text class="small" x="28" y="350">At ultra-high QPS, lease small token batches locally (or flush local counters async every 100–500 ms) to skip a Redis hop on every request.</text>
+</svg>

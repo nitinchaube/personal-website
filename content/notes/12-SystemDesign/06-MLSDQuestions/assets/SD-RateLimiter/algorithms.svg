@@ -1,0 +1,136 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="860" height="495" viewBox="0 0 860 495" role="img" aria-label="Comparison of five rate limiting algorithms">
+  <style>
+    text{font-family:system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;fill:#222}
+    .mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+    .h1{font-size:17px;font-weight:700;fill:#151515}
+    .sub{font-size:12.5px;fill:#6b6b6b}
+    .eyebrow{font-size:9.8px;font-weight:700;letter-spacing:.08em}
+    .ct{font-size:13.5px;font-weight:700;fill:#1a1a1a}
+    .cs{font-size:10.6px;fill:#6b6b6b}
+    .badge{font-size:9.8px;font-weight:700}
+    .small{font-size:10.5px;fill:#555}
+  </style>
+  <defs>
+    <marker id="aa" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto"><path d="M0,0 L6,3 L0,6 z" fill="#9a988f"/></marker>
+    <marker id="ab" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto"><path d="M0,0 L6,3 L0,6 z" fill="#1a73e8"/></marker>
+    <marker id="ag" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto"><path d="M0,0 L6,3 L0,6 z" fill="#1e8e3e"/></marker>
+  </defs>
+
+  <rect x="0.5" y="0.5" width="859" height="494" rx="10" fill="#fbfaf6" stroke="#e6e4dd"/>
+
+  <text class="h1" x="28" y="36">The five rate limiting algorithms at a glance</text>
+  <text class="sub" x="28" y="57">Token bucket is the default for most APIs. Sliding window counter gives tight accuracy without storing every timestamp.</text>
+
+  <!-- ===== ROW 1: 3 CARDS ===== -->
+  <!-- Card 1: Token Bucket -->
+  <rect x="28" y="78" width="256" height="186" rx="8" fill="#ffffff" stroke="#e2e0d9"/>
+  <rect x="28" y="78" width="256" height="4" rx="2" fill="#1a73e8"/>
+  <text class="eyebrow" x="44" y="100" fill="#1a73e8">01 · DEFAULT</text>
+  <text class="ct" x="44" y="119">Token bucket</text>
+
+  <!-- Bucket visual -->
+  <text class="small" x="122" y="138" text-anchor="middle" fill="#1a73e8">refill: r / sec</text>
+  <path d="M122 142 v14" stroke="#1a73e8" stroke-width="1.5" marker-end="url(#ab)"/>
+  <path d="M84 160 v38 h76 v-38" fill="#e8f0fe" stroke="#1a73e8" stroke-width="1.8"/>
+  <circle cx="101" cy="184" r="6" fill="#1a73e8"/>
+  <circle cx="122" cy="184" r="6" fill="#1a73e8"/>
+  <circle cx="143" cy="184" r="6" fill="#1a73e8"/>
+  <circle cx="111" cy="169" r="6" fill="#a8c7f5"/>
+  <path d="M168 180 h36" stroke="#1e8e3e" stroke-width="1.5" marker-end="url(#ag)"/>
+  <text class="small" x="210" y="177" fill="#1e8e3e" font-weight="600">allow</text>
+  <text class="small" x="210" y="191" fill="#d93025">empty: 429</text>
+
+  <line x1="44" y1="214" x2="268" y2="214" stroke="#ecebe4"/>
+  <text class="cs" x="44" y="232">Allows short bursts up to capacity.</text>
+  <text class="cs" x="44" y="248">Low memory. Amazon, Stripe.</text>
+
+  <!-- Card 2: Leaking Bucket -->
+  <rect x="302" y="78" width="256" height="186" rx="8" fill="#ffffff" stroke="#e2e0d9"/>
+  <rect x="302" y="78" width="256" height="4" rx="2" fill="#f9ab00"/>
+  <text class="eyebrow" x="318" y="100" fill="#b06000">02 · SMOOTH OUTPUT</text>
+  <text class="ct" x="318" y="119">Leaking bucket</text>
+
+  <!-- FIFO queue visual -->
+  <text class="small" x="342" y="172" text-anchor="middle">reqs</text>
+  <path d="M358 168 h18" stroke="#9a988f" stroke-width="1.5" marker-end="url(#aa)"/>
+  <rect x="380" y="152" width="112" height="32" rx="5" fill="#fef7e0" stroke="#f9ab00" stroke-width="1.6"/>
+  <rect x="388" y="159" width="19" height="18" rx="3" fill="#f9ab00"/>
+  <rect x="412" y="159" width="19" height="18" rx="3" fill="#f9ab00"/>
+  <rect x="436" y="159" width="19" height="18" rx="3" fill="#f9ab00"/>
+  <rect x="460" y="159" width="19" height="18" rx="3" fill="#fde293"/>
+  <path d="M492 152 l18 -14" stroke="#d93025" stroke-width="1.4"/>
+  <text class="small" x="513" y="140" fill="#d93025">full: 429</text>
+  <path d="M436 184 v16" stroke="#1e8e3e" stroke-width="1.5" marker-end="url(#ag)"/>
+  <text class="small" x="436" y="209" text-anchor="middle" fill="#1e8e3e">fixed rate out</text>
+
+  <line x1="318" y1="214" x2="542" y2="214" stroke="#ecebe4"/>
+  <text class="cs" x="318" y="232">Steady pace protects backends.</text>
+  <text class="cs" x="318" y="248">Bursts queue old calls. Shopify.</text>
+
+  <!-- Card 3: Fixed Window Counter -->
+  <rect x="576" y="78" width="256" height="186" rx="8" fill="#ffffff" stroke="#e2e0d9"/>
+  <rect x="576" y="78" width="256" height="4" rx="2" fill="#d93025"/>
+  <text class="eyebrow" x="592" y="100" fill="#d93025">03 · SIMPLEST</text>
+  <text class="ct" x="592" y="119">Fixed window counter</text>
+
+  <!-- Fixed window boundary burst visual -->
+  <rect x="596" y="150" width="108" height="36" fill="#f1f3f4" stroke="#dadce0"/>
+  <rect x="704" y="150" width="108" height="36" fill="#f1f3f4" stroke="#dadce0"/>
+  <line x1="704" y1="142" x2="704" y2="194" stroke="#d93025" stroke-width="1.5" stroke-dasharray="3 2"/>
+  <rect x="668" y="157" width="32" height="22" rx="3" fill="#fce8e6" stroke="#d93025"/>
+  <rect x="708" y="157" width="32" height="22" rx="3" fill="#fce8e6" stroke="#d93025"/>
+  <text class="mono" x="684" y="172" text-anchor="middle" font-size="11" font-weight="700" fill="#b31412">5</text>
+  <text class="mono" x="724" y="172" text-anchor="middle" font-size="11" font-weight="700" fill="#b31412">5</text>
+  <text class="small" x="650" y="143" text-anchor="middle">12:00</text>
+  <text class="small" x="758" y="143" text-anchor="middle">12:01</text>
+  <text class="small" x="704" y="205" text-anchor="middle" fill="#d93025" font-weight="600">10 reqs in 2s (2× spike!)</text>
+
+  <line x1="592" y1="214" x2="816" y2="214" stroke="#ecebe4"/>
+  <text class="cs" x="592" y="232">Lowest memory (INCR + EXPIRE).</text>
+  <text class="cs" x="592" y="248">Allows 2× burst at window edges.</text>
+
+  <!-- ===== ROW 2: 2 WIDE CARDS ===== -->
+  <!-- Card 4: Sliding Window Log -->
+  <rect x="28" y="284" width="392" height="164" rx="8" fill="#ffffff" stroke="#e2e0d9"/>
+  <rect x="28" y="284" width="392" height="4" rx="2" fill="#a142f4"/>
+  <text class="eyebrow" x="44" y="306" fill="#7627bb">04 · EXACT</text>
+  <text class="ct" x="44" y="325">Sliding window log</text>
+
+  <!-- Timeline visual -->
+  <line x1="48" y1="362" x2="398" y2="362" stroke="#dadce0" stroke-width="2"/>
+  <rect x="176" y="346" width="206" height="32" rx="5" fill="#f3e8fd" stroke="#a142f4" stroke-width="1.4" stroke-dasharray="4 3"/>
+  <circle cx="96" cy="362" r="5" fill="#bdc1c6"/>
+  <circle cx="136" cy="362" r="5" fill="#bdc1c6"/>
+  <circle cx="218" cy="362" r="5.5" fill="#a142f4"/>
+  <circle cx="290" cy="362" r="5.5" fill="#a142f4"/>
+  <circle cx="358" cy="362" r="5.5" fill="#1e8e3e"/>
+  <text class="small" x="116" y="348" text-anchor="middle" fill="#80868b">evicted</text>
+  <text class="small" x="279" y="392" text-anchor="middle" fill="#681da8">rolling 60s window (keep timestamps in ZSET)</text>
+
+  <line x1="44" y1="402" x2="404" y2="402" stroke="#ecebe4"/>
+  <text class="cs" x="44" y="420">Zero boundary spikes; strictly enforces every rolling window.</text>
+  <text class="cs" x="44" y="436">High memory because every timestamp is stored (even rejected ones).</text>
+
+  <!-- Card 5: Sliding Window Counter -->
+  <rect x="440" y="284" width="392" height="164" rx="8" fill="#ffffff" stroke="#e2e0d9"/>
+  <rect x="440" y="284" width="392" height="4" rx="2" fill="#1e8e3e"/>
+  <text class="eyebrow" x="456" y="306" fill="#1e8e3e">05 · HYBRID BEST-OF-BOTH</text>
+  <text class="ct" x="456" y="325">Sliding window counter</text>
+
+  <!-- Overlap formula visual -->
+  <rect x="464" y="342" width="166" height="32" rx="4" fill="#f1f3f4" stroke="#dadce0"/>
+  <rect x="514" y="342" width="116" height="32" rx="0" fill="#ceead6" stroke="#1e8e3e" stroke-width="1.4"/>
+  <rect x="630" y="342" width="166" height="32" rx="4" fill="#f1f3f4" stroke="#dadce0"/>
+  <rect x="630" y="342" width="52" height="32" rx="0" fill="#ceead6" stroke="#1e8e3e" stroke-width="1.4"/>
+  <text class="small" x="572" y="362" text-anchor="middle" fill="#137333" font-weight="600">5 × 70%</text>
+  <text class="small" x="656" y="362" text-anchor="middle" fill="#137333" font-weight="600">3</text>
+  <text class="small" x="630" y="392" text-anchor="middle" fill="#137333"><tspan class="mono" font-weight="700">est = 3 + 5 × 0.7 = 6.5 &lt; 7</tspan>  →  allow</text>
+
+  <line x1="456" y1="402" x2="816" y2="402" stroke="#ecebe4"/>
+  <text class="cs" x="456" y="420">Smooths edge spikes using only 2 counters per key.</text>
+  <text class="cs" x="456" y="436">Approximate, ~0.003% error in practice (Cloudflare).</text>
+
+  <!-- Footer -->
+  <line x1="28" y1="464" x2="832" y2="464" stroke="#ecebe4"/>
+  <text class="small" x="28" y="482">Tip: pass a variable <tspan class="mono" font-weight="600" fill="#333">cost</tspan> to Token Bucket for weighted APIs (batch endpoints, expensive searches, or LLM tokens).</text>
+</svg>
